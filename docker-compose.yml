@@ -1,0 +1,42 @@
+services:
+  # The Core Engine (Data Layer)
+  redis:
+    image: redis:7-alpine
+    container_name: task-scheduler-redis
+    ports:
+      - "6379:6379"
+    command: redis-server --save 60 1 --loglevel warning
+    volumes:
+      - ./redis_data:/data
+    restart: always
+
+  # The Producer (API Layer)
+  api:
+    build: .
+    container_name: task-scheduler-api
+    ports:
+      - "3000:3000"
+    environment:
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - PORT=3000
+    depends_on:
+      - redis
+    command: ["node", "dist/interfaces/http/server.js"]
+
+  # The Consumers (Worker Layer)
+  # Notice there is NO "ports" block. Workers don't accept connections, they only pull from Redis
+  worker:
+    build: .
+    environment:
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+    depends_on:
+      - redis
+    command: ["node", "dist/interfaces/workers/index.js"]
+    deploy:
+      mode: replicated
+      replicas: 3 # Spin up 3 identical containers to process jobs concurrently!
+
+volumes:
+  redis_data:
