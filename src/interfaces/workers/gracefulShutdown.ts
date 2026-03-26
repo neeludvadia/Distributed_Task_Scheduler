@@ -1,4 +1,4 @@
-import { worker } from './index';
+import { worker, redlockService } from './index';
 
 /**
  * Graceful Shutdown Logic
@@ -10,11 +10,14 @@ const gracefulShutdown = async (signal: string) => {
 
   try {
     // 1. Tell the worker to stop accepting new jobs and finish active ones
-    // This also closes the internal Redis connection if it was created via options.
     await worker.close();
     console.log('[Shutdown] Worker stopped and connection closed.');
 
-    // 2. Exit the Node process safely
+    // 2. Disconnect the Redlock Redis client
+    await redlockService.disconnect();
+    console.log('[Shutdown] Redlock client disconnected.');
+
+    // 3. Exit the Node process safely
     process.exit(0);
   } catch (err) {
     console.error('[Shutdown] Error during shutdown:', err);
@@ -25,3 +28,4 @@ const gracefulShutdown = async (signal: string) => {
 // Listen for termination signals
 process.on('SIGINT', () => gracefulShutdown('SIGINT'));
 process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+

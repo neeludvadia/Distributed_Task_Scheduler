@@ -17,7 +17,8 @@
     "@bull-board/express": "^6.20.3",
     "bullmq": "^5.70.4",
     "express": "^5.2.1",
-    "ioredis": "^5.10.0"
+    "ioredis": "^5.10.0",
+    "redlock": "^5.0.0-beta.2"
   },
   "devDependencies": {
     "@types/express": "^5.0.6",

@@ -1,6 +1,16 @@
 import { Worker, Job } from 'bullmq';
 import { connectionOptions, DEFAULT_QUEUE_NAME } from '../../infrastructure/config/bullmq';
-import { processSendEmailTask } from './processor';
+import { RedlockService } from '../../infrastructure/lock/RedlockService';
+import { createSendEmailProcessor } from './processor';
+
+// 1. Instantiate the Redlock distributed lock service
+export const redlockService = new RedlockService({
+  host: connectionOptions.host,
+  port: connectionOptions.port,
+});
+
+// 2. Create lock-aware processor
+const processSendEmailTask = createSendEmailProcessor(redlockService);
 
 /**
  * The Main Worker Loop
@@ -32,3 +42,4 @@ console.log('[Worker] Clean Architecture Distributed Worker started!');
 
 // Attach the Graceful Shutdown logic
 import './gracefulShutdown';
+
