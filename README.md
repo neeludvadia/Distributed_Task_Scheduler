@@ -9,6 +9,7 @@ The Distributed Task Scheduler allows you to offload time-consuming tasks or sch
 ### Key Features
 - **Clean Architecture:** Strictly decoupled layers (Domain, Application, Infrastructure, Interfaces).
 - **Horizontal Scaling:** Easily scale workers to handle increased load.
+- **Distributed Locking (Redlock):** Prevents duplicate job execution across parallel worker instances using the Redlock algorithm.
 - **Reliable Processing:** Built-in support for retries, idempotency, and graceful shutdowns.
 - **Monitoring Dashboard:** Real-time visibility into queue health via BullBoard.
 - **Dockerized Environment:** Instant setup with Docker Compose.
@@ -33,6 +34,11 @@ graph TD
     subgraph Infrastructure
         Adapter[BullMQ Adapter]
         Config[Redis/BullMQ Config]
+        Redlock[RedlockService]
+    end
+
+    subgraph Domain
+        ILock[ILockService]
     end
 
     subgraph Data
@@ -44,6 +50,9 @@ graph TD
     Adapter --> Config
     Config --> Redis
     Worker --> Adapter
+    Worker --> ILock
+    ILock --> Redlock
+    Redlock --> Redis
 ```
 
 ---
@@ -53,6 +62,7 @@ graph TD
 - **Backend:** Node.js, TypeScript, Express
 - **Queue Engine:** BullMQ
 - **Data Store:** Redis
+- **Distributed Locking:** Redlock (via the `redlock` npm package)
 - **Containerization:** Docker, Docker Compose
 - **Monitoring:** BullBoard
 
@@ -127,14 +137,68 @@ The project includes **BullBoard**, a visual dashboard for managing and monitori
 
 ---
 
+## 🔒 Distributed Locking with Redlock
+
+To prevent duplicate job execution — especially when multiple worker instances run concurrently — each job is wrapped in a **Redlock** distributed lock before processing begins.
+
+### How It Works
+
+```
+Worker dequeues job
+  └─► acquire("lock:task:{jobId}", 30 s TTL)
+        ├─► Lock granted  → process job → release lock
+        └─► Lock denied   → another worker is already handling it
+                           (BullMQ retries the job automatically)
+```
+
+### Lock Lifecycle (per job)
+
+| Step | Action |
+|------|--------|
+| 1 | Worker picks up the job from the BullMQ queue |
+| 2 | `RedlockService.acquire("lock:task:{jobId}", 30_000)` is called |
+| 3 | If the lock is granted, job logic runs |
+| 4 | Lock is always released in a `finally` block — even on failure |
+| 5 | On graceful shutdown, the Redlock Redis client is disconnected cleanly |
+
+### Configuration (`src/infrastructure/lock/RedlockService.ts`)
+
+| Setting | Value | Description |
+|---------|-------|-------------|
+| `retryCount` | 3 | Number of times to retry acquiring the lock |
+| `retryDelay` | 200 ms | Wait time between retries |
+| `retryJitter` | 100 ms | Random jitter added to avoid thundering-herd |
+| `Lock TTL` | 30,000 ms | Auto-expiry if a worker crashes mid-job |
+
+> **Note:** If a job takes longer than the 30 s TTL, the lock may expire before the job finishes. Adjust `LOCK_TTL` in `processor.ts` to match your expected maximum job duration.
+
+### Files
+
+- **`src/domain/services/ILockService.ts`** — Framework-agnostic domain interface
+- **`src/infrastructure/lock/RedlockService.ts`** — Concrete Redlock implementation
+- **`src/interfaces/workers/processor.ts`** — Lock acquired/released around each job
+- **`src/interfaces/workers/index.ts`** — `RedlockService` instantiated and injected
+- **`src/interfaces/workers/gracefulShutdown.ts`** — Redlock client disconnected on shutdown
+
+---
+
 ## 📂 Project Structure
 
 ```text
 src/
-├── domain/             # Enterprise logic (Interfaces, Entities)
-├── application/        # Business logic (Use Cases)
-├── infrastructure/     # External tools (Redis, BullMQ, Adapters)
-└── interfaces/         # Entry points (HTTP API, Workers)
+├── domain/
+│   ├── entities/           # Task entity
+│   ├── repositories/       # ITaskQueue interface
+│   └── services/           # ILockService interface  ← NEW
+├── application/
+│   └── use-cases/          # ProcessTaskUseCase
+├── infrastructure/
+│   ├── config/             # Redis / BullMQ config
+│   ├── queue/              # BullMQ adapter
+│   └── lock/               # RedlockService          ← NEW
+└── interfaces/
+    ├── http/               # Express API server
+    └── workers/            # BullMQ worker, processor, graceful shutdown
 ```
 
 ---
